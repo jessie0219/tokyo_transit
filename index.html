@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>東京鐵道路網 - 旗艦完整版</title>
+  <title>東京交通一覽</title>
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- FontAwesome 圖示 -->
@@ -13,7 +13,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     #map { height: 100%; width: 100%; z-index: 10; }
-    .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+    .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
     .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #475569; border-radius: 4px; }
     
     /* 車站圓點標記 */
@@ -39,6 +39,26 @@
     }
     .resizer:hover, .resizing {
       background-color: #6366f1 !important;
+    }
+
+    /* 環狀圖 SVG 站點文字 */
+    .loop-station-text {
+      font-size: 11px;
+      font-weight: 700;
+      fill: #1e293b;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .loop-station-text:hover {
+      fill: #4f46e5;
+      font-size: 13px;
+    }
+    .loop-station-node {
+      cursor: pointer;
+      transition: transform 0.2s;
+    }
+    .loop-station-node:hover {
+      transform: scale(1.4);
     }
   </style>
 </head>
@@ -117,13 +137,47 @@
 
       <!-- 浮動提示小標籤 -->
       <div class="absolute bottom-4 right-4 bg-slate-900/85 backdrop-blur border border-slate-700 px-3 py-2 rounded-xl shadow-xl pointer-events-none text-[11px] text-slate-300 z-[1000] hidden sm:block">
-        <span class="font-bold text-amber-400"><i class="fa-solid fa-circle-info mr-1"></i>小提示：</span>切換分類將<b>僅顯示該種類路線</b>
+        <span class="font-bold text-amber-400"><i class="fa-solid fa-circle-info mr-1"></i>小提示：</span>點擊路線卡片右側「<b>詳情</b>」可開啟完整站點路線圖
       </div>
     </main>
   </div>
 
+  <!-- 路線詳情彈窗 Modal -->
+  <div id="routeVisualModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[3000] hidden items-center justify-center p-4">
+    <div class="bg-white text-slate-800 rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
+      
+      <!-- Modal 頂部 Header -->
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 shrink-0">
+        <div class="flex items-center gap-3">
+          <span id="modalLineBadge" class="w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm text-white shadow-sm">--</span>
+          <div>
+            <h2 id="modalLineName" class="font-bold text-base md:text-lg text-slate-900 leading-tight">路線名稱</h2>
+            <p id="modalLineRomaji" class="text-xs text-slate-500 font-mono">Romaji Line Name</p>
+          </div>
+        </div>
+        <button onclick="closeRouteModal()" class="w-8 h-8 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 flex items-center justify-center transition">
+          <i class="fa-solid fa-xmark text-sm"></i>
+        </button>
+      </div>
+
+      <!-- Modal 視覺內容展示區 -->
+      <div id="modalVisualBody" class="flex-1 overflow-y-auto p-6 flex flex-col items-center justify-center custom-scrollbar bg-slate-50/30">
+        <!-- 動態渲染 SVG 環狀圖 或 水平線性圖 -->
+      </div>
+
+      <!-- Modal 底部說明列 -->
+      <div class="px-6 py-3 border-t border-slate-100 bg-white flex items-center justify-between text-xs text-slate-500 shrink-0">
+        <div class="flex items-center gap-1.5">
+          <i class="fa-solid fa-hand-pointer text-indigo-500"></i>
+          <span>點擊任意車站名稱可<b>直接定位地圖</b></span>
+        </div>
+        <span id="modalTotalStations" class="font-mono font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded">共 0 站</span>
+      </div>
+    </div>
+  </div>
+
   <script>
-    // 鐵道路網完整資料庫 (JR ➔ 地鐵全線 ➔ 機場 ➔ 近郊)
+    // 鐵道路網完整資料庫 (isLoop: true 表示環狀線)
     const transitData = [
       // ================= 1. JR 東日本 =================
       {
@@ -133,20 +187,38 @@
         code: "JY",
         system: "jr",
         color: "#80c241",
+        isLoop: true, // 環狀線
         stations: [
           { name: "東京", code: "JY01", lat: 35.6812, lng: 139.7671, transfers: ["丸之內線", "JR 中央線", "N'EX 成田特快"] },
           { name: "神田", code: "JY02", lat: 35.6917, lng: 139.7708, transfers: ["銀座線", "JR 中央線"] },
           { name: "秋葉原", code: "JY03", lat: 35.6983, lng: 139.7731, transfers: ["日比谷線", "筑波快線", "JR 總武線"] },
+          { name: "御徒町", code: "JY04", lat: 35.7074, lng: 139.7747, transfers: ["銀座線 (上野廣小路)", "日比谷線 (仲御徒町)"] },
           { name: "上野", code: "JY05", lat: 35.7141, lng: 139.7774, transfers: ["銀座線", "日比谷線", "京成 Skyliner (京成上野)"] },
-          { name: "日暮里", code: "JY07", lat: 35.7277, lng: 139.7709, transfers: ["京成 Skyliner (成田直達)"] },
-          { name: "池袋", code: "JY13", lat: 35.7295, lng: 139.7109, transfers: ["JR 湘南新宿線", "東武東上線 (川越)", "丸之內線", "有樂町線", "副都心線"] },
-          { name: "新宿", code: "JY17", lat: 35.6909, lng: 139.7003, transfers: ["JR 湘南新宿線", "西武新宿線", "丸之內線", "都營新宿線", "都營大江戶線", "小田急線", "N'EX"] },
-          { name: "原宿", code: "JY19", lat: 35.6702, lng: 139.7027, transfers: ["千代田線 (明治神宮前)"] },
+          { name: "鶯谷", code: "JY06", lat: 35.7214, lng: 139.7788, transfers: [] },
+          { name: "日暮里", code: "JY07", lat: 35.7277, lng: 139.7709, transfers: ["京成 Skyliner (成田直達)", "日暮里·舍人線"] },
+          { name: "西日暮里", code: "JY08", lat: 35.7321, lng: 139.7668, transfers: ["千代田線", "日暮里·舍人線"] },
+          { name: "田端", code: "JY09", lat: 35.7381, lng: 139.7608, transfers: ["JR 京濱東北線"] },
+          { name: "駒込", code: "JY10", lat: 35.7365, lng: 139.7470, transfers: ["南北線", "六義園"] },
+          { name: "巢鴨", code: "JY11", lat: 35.7335, lng: 139.7393, transfers: ["都營三田線", "巢鴨地藏通商店街"] },
+          { name: "大塚", code: "JY12", lat: 35.7314, lng: 139.7281, transfers: ["都電荒川線"] },
+          { name: "池袋", code: "JY13", lat: 35.7295, lng: 139.7109, transfers: ["JR 湘南新宿線", "東武東上線", "丸之內線", "有樂町線", "副都心線"] },
+          { name: "目白", code: "JY14", lat: 35.7212, lng: 139.7066, transfers: ["學習院大學"] },
+          { name: "高田馬場", code: "JY15", lat: 35.7128, lng: 139.7037, transfers: ["東西線", "西武新宿線"] },
+          { name: "新大久保", code: "JY16", lat: 35.7013, lng: 139.7002, transfers: ["韓國街"] },
+          { name: "新宿", code: "JY17", lat: 35.6909, lng: 139.7003, transfers: ["JR 湘南新宿線", "西武新宿線", "丸之內線", "都營新宿/大江戶線", "小田急線", "N'EX"] },
+          { name: "代代木", code: "JY18", lat: 35.6830, lng: 139.7020, transfers: ["JR 中央·總武緩行線", "都營大江戶線"] },
+          { name: "原宿", code: "JY19", lat: 35.6702, lng: 139.7027, transfers: ["千代田線/副都心線 (明治神宮前)", "竹下通"] },
           { name: "澀谷", code: "JY20", lat: 35.6580, lng: 139.7016, transfers: ["JR 湘南新宿線", "銀座線", "半藏門線", "副都心線", "N'EX"] },
-          { name: "品川", code: "JY25", lat: 35.6284, lng: 139.7387, transfers: ["JR 橫須賀線 (橫濱/鎌倉)", "JR 京濱東北線", "京急機場線", "東海道新幹線"] },
+          { name: "惠比壽", code: "JY21", lat: 35.6467, lng: 139.7101, transfers: ["JR 湘南新宿線", "日比谷線"] },
+          { name: "目黑", code: "JY22", lat: 35.6339, lng: 139.7158, transfers: ["東急目黑線", "南北線", "都營三田線"] },
+          { name: "五反田", code: "JY23", lat: 35.6264, lng: 139.7234, transfers: ["都營淺草線", "東急池上線"] },
+          { name: "大崎", code: "JY24", lat: 35.6197, lng: 139.7285, transfers: ["JR 湘南新宿線", "臨海線"] },
+          { name: "品川", code: "JY25", lat: 35.6284, lng: 139.7387, transfers: ["JR 橫須賀線", "JR 京濱東北線", "京急機場線", "東海道新幹線"] },
+          { name: "高輪 Gateway", code: "JY26", lat: 35.6355, lng: 139.7407, transfers: ["JR 京濱東北線", "隈研吾設計站體"] },
+          { name: "田町", code: "JY27", lat: 35.6457, lng: 139.7476, transfers: ["都營淺草/三田線 (三田)"] },
           { name: "濱松町", code: "JY28", lat: 35.6553, lng: 139.7571, transfers: ["東京單軌電車 (羽田機場)", "都營大江戶線 (大門)"] },
-          { name: "新橋", code: "JY29", lat: 35.6663, lng: 139.7583, transfers: ["銀座線", "都營淺草線", "百合海鷗號"] },
-          { name: "東京", code: "JY01", lat: 35.6812, lng: 139.7671, transfers: ["丸之內線", "JR 中央線"] }
+          { name: "新橋", code: "JY29", lat: 35.6663, lng: 139.7583, transfers: ["銀座線", "都營淺草線", "百合海鷗號 (台場)"] },
+          { name: "有樂町", code: "JY30", lat: 35.6750, lng: 139.7633, transfers: ["有樂町線", "日比谷線", "銀座站步行連通"] }
         ]
       },
       {
@@ -481,7 +553,7 @@
         romaji: "Tobu Skytree Line",
         code: "TS",
         system: "suburbs",
-        color: "#0284c7", // 東武晴空藍
+        color: "#0284c7",
         stations: [
           { name: "淺草", code: "TS01", lat: 35.7126, lng: 139.7976, transfers: ["銀座線", "都營淺草線", "東武特急日光號起點"] },
           { name: "東京晴空塔", code: "TS02", lat: 35.7100, lng: 139.8107, transfers: ["晴空塔展望台", "Solamachi 商場"] },
@@ -497,7 +569,7 @@
         romaji: "Seibu Shinjuku Line",
         code: "SS",
         system: "suburbs",
-        color: "#00a3e0", // 西武天藍
+        color: "#00a3e0",
         stations: [
           { name: "西武新宿", code: "SS01", lat: 35.6948, lng: 139.7005, transfers: ["JR 新宿站", "都營大江戶線 (新宿西口)"] },
           { name: "高田馬場", code: "SS02", lat: 35.7128, lng: 139.7037, transfers: ["JR 山手線", "東西線"] },
@@ -514,7 +586,7 @@
         romaji: "JR Kawagoe Line",
         code: "KA",
         system: "suburbs",
-        color: "#99cc00", // 川越線草綠
+        color: "#99cc00",
         stations: [
           { name: "大宮", code: "KA", lat: 35.9063, lng: 139.6240, transfers: ["JR 埼京線直通 (新宿/澀谷)", "JR 京濱東北線", "新幹線"] },
           { name: "日進", code: "KA", lat: 35.9317, lng: 139.6067, transfers: [] },
@@ -651,7 +723,7 @@
       });
     }
 
-    // 渲染左側路線清單
+    // 渲染左側路線清單 (加入詳情按鈕)
     function renderLinesList() {
       const container = document.getElementById('linesListContainer');
       const filtered = currentSystem === 'all' 
@@ -674,6 +746,7 @@
               ? 'bg-slate-700/90 border-slate-500 shadow-md ring-1 ring-amber-400' 
               : 'bg-slate-800/60 border-slate-700/80 hover:bg-slate-700/50 hover:border-slate-600'
           }">
+            <!-- 左側：圖標與名稱 -->
             <div class="flex items-center gap-2.5 min-w-0 pr-2">
               <span class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs text-white shrink-0 shadow-sm" style="background-color: ${line.color}">
                 ${line.code}
@@ -684,16 +757,146 @@
               </div>
             </div>
 
+            <!-- 右側：上/下結構 + 詳情按鈕 -->
             <div class="flex items-center gap-2 shrink-0">
               <div class="flex flex-col items-end justify-center gap-1">
                 ${tagHtml ? tagHtml : ''}
                 <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-900/80 text-slate-400 border border-slate-700 font-mono whitespace-nowrap">${line.stations.length} 站</span>
               </div>
-              <i class="fa-solid fa-chevron-right text-xs text-slate-500 group-hover:translate-x-0.5 transition"></i>
+              <!-- 路線詳情圖按鈕 -->
+              <button onclick="event.stopPropagation(); openRouteVisualModal('${line.id}')" class="bg-indigo-600/80 hover:bg-indigo-600 active:scale-90 text-white text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-indigo-400/40 transition flex items-center gap-1 shadow-sm" title="查看完整路線圖">
+                <i class="fa-solid fa-chart-network fa-circle-nodes text-[10px]"></i>
+                <span class="hidden sm:inline">詳情</span>
+              </button>
             </div>
           </div>
         `;
       }).join('');
+    }
+
+    // ================= 路線詳情視覺圖 (環狀 SVG / 線性軸) 核心邏輯 =================
+    function openRouteVisualModal(lineId) {
+      const line = transitData.find(l => l.id === lineId);
+      if (!line) return;
+
+      const modal = document.getElementById('routeVisualModal');
+      const badge = document.getElementById('modalLineBadge');
+      const name = document.getElementById('modalLineName');
+      const romaji = document.getElementById('modalLineRomaji');
+      const count = document.getElementById('modalTotalStations');
+      const body = document.getElementById('modalVisualBody');
+
+      badge.style.backgroundColor = line.color;
+      badge.textContent = line.code;
+      name.textContent = line.name;
+      romaji.textContent = line.romaji;
+      count.textContent = `共 ${line.stations.length} 站`;
+
+      if (line.isLoop) {
+        // 渲染類似山手線的「環狀 SVG」視覺圖
+        body.innerHTML = renderLoopSvg(line);
+      } else {
+        // 渲染一般線路的「橫向/垂直捷運路線帶 (Metro Ribbon)」
+        body.innerHTML = renderLinearRibbon(line);
+      }
+
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeRouteModal() {
+      const modal = document.getElementById('routeVisualModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    // 繪製環狀 SVG 路線圖 (山手線)
+    function renderLoopSvg(line) {
+      const size = 520;
+      const center = size / 2;
+      const radius = 175;
+      const total = line.stations.length;
+
+      // 產生站點節點與文字標籤
+      const nodesSvg = line.stations.map((st, i) => {
+        // 從正上方 12 點鐘方向 (-PI/2) 順時針依序排列
+        const angle = (2 * Math.PI * i) / total - Math.PI / 2;
+        const x = center + radius * Math.cos(angle);
+        const y = center + radius * Math.sin(angle);
+
+        // 文字向外偏移排版
+        const textRadius = radius + 28;
+        const tx = center + textRadius * Math.cos(angle);
+        const ty = center + textRadius * Math.sin(angle) + 4;
+
+        // 文字左右對齊方向
+        let anchor = "middle";
+        if (Math.cos(angle) > 0.3) anchor = "start";
+        else if (Math.cos(angle) < -0.3) anchor = "end";
+
+        return `
+          <g onclick="focusFromModal(${st.lat}, ${st.lng}, '${line.id}', '${st.name}')" class="loop-station-node group">
+            <!-- 車站圓點 -->
+            <circle cx="${x}" cy="${y}" r="6.5" fill="#ffffff" stroke="${line.color}" stroke-width="3.5" class="shadow" />
+            <!-- 車站中文名稱 -->
+            <text x="${tx}" y="${ty}" text-anchor="${anchor}" class="loop-station-text">${st.name}</text>
+            <title>${st.name} (${st.code || ''})&#10;可轉乘: ${st.transfers.join(', ') || '無'}</title>
+          </g>
+        `;
+      }).join('');
+
+      return `
+        <div class="flex flex-col items-center justify-center w-full">
+          <svg viewBox="0 0 ${size} ${size}" class="w-full max-w-[480px] h-auto select-none">
+            <!-- 底部環狀軌道底色 -->
+            <circle cx="${center}" cy="${center}" r="${radius}" fill="none" stroke="${line.color}" stroke-width="12" opacity="0.9" />
+            
+            <!-- 中心大標題 -->
+            <text x="${center}" y="${center - 12}" text-anchor="middle" font-size="28" font-weight="900" fill="#1e293b">${line.name.replace('JR ', '')}</text>
+            <text x="${center}" y="${center + 14}" text-anchor="middle" font-size="14" font-weight="600" fill="#64748b" font-family="monospace">${line.romaji}</text>
+            <text x="${center}" y="${center + 34}" text-anchor="middle" font-size="11" font-weight="bold" fill="${line.color}">環狀運行 · 雙向循環</text>
+
+            <!-- 車站節點與文字 -->
+            ${nodesSvg}
+          </svg>
+        </div>
+      `;
+    }
+
+    // 繪製一般線路的視覺軸 (Metro Ribbon)
+    function renderLinearRibbon(line) {
+      return `
+        <div class="w-full max-w-3xl py-4">
+          <div class="relative flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 md:gap-2">
+            <!-- 連接軌道條 (桌機橫條 / 手機直條) -->
+            <div class="absolute left-5 top-4 bottom-4 w-2 md:w-auto md:h-2.5 md:left-4 md:right-4 md:top-1/2 -translate-y-0 md:-translate-y-1/2 rounded-full opacity-85 z-0" style="background-color: ${line.color}"></div>
+
+            <!-- 車站序列節點 -->
+            ${line.stations.map((st, i) => `
+              <div onclick="focusFromModal(${st.lat}, ${st.lng}, '${line.id}', '${st.name}')" class="relative z-10 flex md:flex-col items-center gap-3 md:gap-2 p-2 rounded-2xl bg-white/95 md:bg-white border border-slate-200 shadow-sm hover:shadow-md hover:border-indigo-400 cursor-pointer transition flex-1 min-w-0 group">
+                <!-- 車站站號徽章 -->
+                <div class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-[11px] text-white shrink-0 border-2 border-white shadow-sm group-hover:scale-110 transition" style="background-color: ${line.color}">
+                  ${st.code || i + 1}
+                </div>
+                <!-- 車站資訊 -->
+                <div class="min-w-0 flex-1 md:text-center">
+                  <h4 class="font-bold text-xs text-slate-800 group-hover:text-indigo-600 transition truncate">${st.name}</h4>
+                  ${st.transfers && st.transfers.length > 0 ? `
+                    <p class="text-[10px] text-slate-400 truncate mt-0.5" title="${st.transfers.join(' / ')}">${st.transfers[0]}</p>
+                  ` : '<p class="text-[10px] text-slate-300 mt-0.5">本線站點</p>'}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // 從 Modal 點擊車站直接連動地圖並聚焦
+    function focusFromModal(lat, lng, lineId, stationName) {
+      closeRouteModal();
+      selectLine(lineId);
+      focusStation(lat, lng, lineId, stationName);
     }
 
     // 分類篩選 Tab

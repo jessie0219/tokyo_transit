@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>東京鐵道路網 - 旗艦完整版</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome 圖示 -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Leaflet 地圖樣式與腳本 (開箱即用、免金鑰) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    #map { height: 100%; width: 100%; z-index: 10; }
+    .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+    .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #475569; border-radius: 4px; }
+    
+    /* 車站圓點標記 */
+    .station-marker {
+      background: #ffffff;
+      border-radius: 50%;
+      border: 3px solid #333333;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+      transition: transform 0.2s ease;
+    }
+    .station-marker:hover {
+      transform: scale(1.35);
+      z-index: 1000 !important;
+    }
+
+    /* 桌機版拖曳邊界條 */
+    .resizer {
+      width: 5px;
+      cursor: col-resize;
+      background-color: #334155;
+      transition: background-color 0.2s;
+      z-index: 40;
+    }
+    .resizer:hover, .resizing {
+      background-color: #6366f1 !important;
+    }
+  </style>
+</head>
+<body class="bg-slate-900 text-slate-100 h-screen w-screen flex flex-col overflow-hidden font-sans select-none">
+
+  <!-- 頂部標題導航列 -->
+  <header class="bg-slate-800 border-b border-slate-700 px-4 py-2.5 flex items-center justify-between shadow-md shrink-0 z-30">
+    <div class="flex items-center gap-2.5">
+      <div class="bg-amber-500 text-slate-900 p-1.5 md:p-2 rounded-xl font-black text-sm md:text-base">
+        <i class="fa-solid fa-train-subway"></i>
+      </div>
+      <div>
+        <h1 class="font-bold text-sm md:text-base text-white tracking-wide leading-tight">東京鐵道 & 機場交通全覽</h1>
+        <p class="text-[10px] md:text-xs text-slate-400">JR / 地鐵 / 機場 / 近郊</p>
+      </div>
+    </div>
+    
+    <!-- 操作快捷鍵 -->
+    <div class="flex items-center gap-2">
+      <button onclick="resetView()" class="bg-slate-700 hover:bg-slate-600 active:scale-95 text-slate-200 text-xs px-2.5 py-1.5 rounded-lg border border-slate-600 transition flex items-center gap-1">
+        <i class="fa-solid fa-arrows-to-eye text-amber-400"></i>
+        <span class="hidden sm:inline">全覽</span>
+      </button>
+      <button id="mobileToggleBtn" onclick="toggleMobilePanel()" class="md:hidden bg-indigo-600 text-white text-xs px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 shadow-sm">
+        <i class="fa-solid fa-list"></i>
+        <span id="mobileToggleText">路線</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 主要畫面：雙欄佈局 -->
+  <div class="flex-1 relative flex overflow-hidden">
+    
+    <!-- 路線與站點面板 -->
+    <aside id="sidebarPanel" class="
+      absolute md:relative z-20 inset-x-0 bottom-0 w-full md:w-[350px] max-h-[75vh] md:max-h-full md:inset-auto md:h-full 
+      bg-slate-800/95 md:bg-slate-800 backdrop-blur border-t md:border-t-0 border-slate-700 
+      flex flex-col shrink-0 shadow-2xl transition-transform duration-300 md:transition-none ease-in-out translate-y-full md:translate-y-0
+    " style="min-width: 280px; max-width: 600px;">
+      
+      <!-- 手機版拖曳把手 -->
+      <div id="mobileDragHandle" class="md:hidden w-full flex justify-center py-2.5 cursor-grab active:cursor-grabbing">
+        <div class="w-12 h-1.5 bg-slate-600 rounded-full"></div>
+      </div>
+
+      <!-- 分類 Tabs：全部 ➔ JR ➔ 地鐵 ➔ 機場 ➔ 近郊 -->
+      <div class="grid grid-cols-5 gap-1 p-2 bg-slate-900 border-b border-slate-700 text-[11px] font-semibold shrink-0">
+        <button onclick="filterSystem('all')" class="system-tab active py-1 text-center rounded bg-indigo-600 text-white" data-sys="all">全部</button>
+        <button onclick="filterSystem('jr')" class="system-tab py-1 text-center rounded text-slate-400 hover:text-white" data-sys="jr">JR</button>
+        <button onclick="filterSystem('metro')" class="system-tab py-1 text-center rounded text-slate-400 hover:text-white" data-sys="metro">地鐵</button>
+        <button onclick="filterSystem('airport')" class="system-tab py-1 text-center rounded text-cyan-400 hover:text-cyan-300" data-sys="airport">機場</button>
+        <button onclick="filterSystem('suburbs')" class="system-tab py-1 text-center rounded text-amber-400 hover:text-amber-300" data-sys="suburbs">近郊</button>
+      </div>
+
+      <!-- 路線卡片列表 -->
+      <div class="flex-1 overflow-y-auto p-2.5 space-y-2 custom-scrollbar" id="linesListContainer">
+        <!-- 動態產生 -->
+      </div>
+
+      <!-- 沿線車站詳情抽屜 (單線模式) -->
+      <div id="lineDetailDrawer" class="h-44 md:h-2/5 border-t border-slate-700 bg-slate-900/95 p-3 overflow-y-auto custom-scrollbar hidden shrink-0">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold text-slate-200" id="detailLineTitle">沿線車站</span>
+          <span class="text-[10px] text-slate-400 font-mono" id="detailStationCount"></span>
+        </div>
+        <div class="space-y-1" id="detailStationsList"></div>
+      </div>
+    </aside>
+
+    <!-- 桌機版拖曳邊界條 -->
+    <div id="dragResizer" class="hidden md:block resizer" title="左右拖曳調整寬度"></div>
+
+    <!-- 地圖容器 -->
+    <main class="flex-1 h-full w-full relative">
+      <div id="map"></div>
+
+      <!-- 浮動提示小標籤 -->
+      <div class="absolute bottom-4 right-4 bg-slate-900/85 backdrop-blur border border-slate-700 px-3 py-2 rounded-xl shadow-xl pointer-events-none text-[11px] text-slate-300 z-[1000] hidden sm:block">
+        <span class="font-bold text-amber-400"><i class="fa-solid fa-circle-info mr-1"></i>小提示：</span>切換分類將<b>僅顯示該種類路線</b>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    // 鐵道路網完整資料庫 (JR ➔ 地鐵全線 ➔ 機場 ➔ 近郊)
+    const transitData = [
+      // ================= 1. JR 東日本 =================
+      {
+        id: "yamanote",
+        name: "JR 山手線",
+        romaji: "Yamanote Line",
+        code: "JY",
+        system: "jr",
+        color: "#80c241",
+        stations: [
+          { name: "東京", code: "JY01", lat: 35.6812, lng: 139.7671, transfers: ["丸之內線", "JR 中央線", "N'EX 成田特快"] },
+          { name: "神田", code: "JY02", lat: 35.6917, lng: 139.7708, transfers: ["銀座線", "JR 中央線"] },
+          { name: "秋葉原", code: "JY03", lat: 35.6983, lng: 139.7731, transfers: ["日比谷線", "筑波快線", "JR 總武線"] },
+          { name: "上野", code: "JY05", lat: 35.7141, lng: 139.7774, transfers: ["銀座線", "日比谷線", "京成 Skyliner (京成上野)"] },
+          { name: "日暮里", code: "JY07", lat: 35.7277, lng: 139.7709, transfers: ["京成 Skyliner (成田直達)"] },
+          { name: "池袋", code: "JY13", lat: 35.7295, lng: 139.7109, transfers: ["JR 湘南新宿線", "東武東上線 (川越)", "丸之內線", "有樂町線", "副都心線"] },
+          { name: "新宿", code: "JY17", lat: 35.6909, lng: 139.7003, transfers: ["JR 湘南新宿線", "西武新宿線", "丸之內線", "都營新宿線", "都營大江戶線", "小田急線", "N'EX"] },
+          { name: "原宿", code: "JY19", lat: 35.6702, lng: 139.7027, transfers: ["千代田線 (明治神宮前)"] },
+          { name: "澀谷", code: "JY20", lat: 35.6580, lng: 139.7016, transfers: ["JR 湘南新宿線", "銀座線", "半藏門線", "副都心線", "N'EX"] },
+          { name: "品川", code: "JY25", lat: 35.6284, lng: 139.7387, transfers: ["JR 橫須賀線 (橫濱/鎌倉)", "JR 京濱東北線", "京急機場線", "東海道新幹線"] },
+          { name: "濱松町", code: "JY28", lat: 35.6553, lng: 139.7571, transfers: ["東京單軌電車 (羽田機場)", "都營大江戶線 (大門)"] },
+          { name: "新橋", code: "JY29", lat: 35.6663, lng: 139.7583, transfers: ["銀座線", "都營淺草線", "百合海鷗號"] },
+          { name: "東京", code: "JY01", lat: 35.6812, lng: 139.7671, transfers: ["丸之內線", "JR 中央線"] }
+        ]
+      },
+      {
+        id: "keihin_negishi",
+        name: "JR 京濱東北・根岸線 (埼玉-東京-橫濱)",
+        romaji: "Keihin-Tohoku & Negishi Line",
+        code: "JK",
+        system: "jr",
+        color: "#00b2e5",
+        stations: [
+          { name: "大宮", code: "JK47", lat: 35.9063, lng: 139.6240, transfers: ["JR 川越線", "JR 埼京線", "東北/北陸新幹線"] },
+          { name: "赤羽", code: "JK38", lat: 35.7777, lng: 139.7209, transfers: ["JR 湘南新宿線", "JR 埼京線"] },
+          { name: "日暮里", code: "JK32", lat: 35.7277, lng: 139.7709, transfers: ["京成 Skyliner (成田直達)"] },
+          { name: "上野", code: "JK30", lat: 35.7141, lng: 139.7774, transfers: ["JR 山手線", "銀座線", "日比谷線"] },
+          { name: "秋葉原", code: "JK28", lat: 35.6983, lng: 139.7731, transfers: ["JR 山手線", "日比谷線", "筑波快線"] },
+          { name: "東京", code: "JK26", lat: 35.6812, lng: 139.7671, transfers: ["JR 山手線", "JR 中央線", "丸之內線"] },
+          { name: "品川", code: "JK20", lat: 35.6284, lng: 139.7387, transfers: ["JR 山手線", "JR 橫須賀線", "京急本線/機場線"] },
+          { name: "川崎", code: "JK16", lat: 35.5313, lng: 139.6969, transfers: ["JR 東海道線", "JR 南武線"] },
+          { name: "橫濱", code: "JK12", lat: 35.4658, lng: 139.6223, transfers: ["JR 橫須賀線", "港未來線", "東急東橫線", "京急本線"] },
+          { name: "櫻木町 (港未來/紅磚倉庫)", code: "JK11", lat: 35.4503, lng: 139.6308, transfers: ["橫濱纜車", "港未來21區"] },
+          { name: "關內 (橫濱中華街/球場)", code: "JK10", lat: 35.4442, lng: 139.6366, transfers: ["橫濱市營地下鐵藍線"] },
+          { name: "大船", code: "JK01", lat: 35.3533, lng: 139.5312, transfers: ["JR 橫須賀線 (鎌倉)", "湘南單軌電車 (江之島)"] }
+        ]
+      },
+      {
+        id: "shonan_shinjuku",
+        name: "JR 湘南新宿線 (新宿/澀谷直通橫濱·鎌倉)",
+        romaji: "Shonan-Shinjuku Line",
+        code: "JS",
+        system: "jr",
+        color: "#e12727",
+        stations: [
+          { name: "大宮", code: "JS24", lat: 35.9063, lng: 139.6240, transfers: ["JR 川越線", "JR 京濱東北線"] },
+          { name: "池袋", code: "JS21", lat: 35.7295, lng: 139.7109, transfers: ["JR 山手線", "丸之內線", "副都心線", "東武東上線 (川越)"] },
+          { name: "新宿", code: "JS20", lat: 35.6909, lng: 139.7003, transfers: ["JR 山手線", "JR 中央線", "西武新宿線", "丸之內線", "都營新宿/大江戶線"] },
+          { name: "澀谷", code: "JS19", lat: 35.6580, lng: 139.7016, transfers: ["JR 山手線", "銀座線", "半藏門線", "副都心線"] },
+          { name: "惠比壽", code: "JS18", lat: 35.6467, lng: 139.7101, transfers: ["JR 山手線", "日比谷線"] },
+          { name: "武藏小杉", code: "JS15", lat: 35.5755, lng: 139.6598, transfers: ["東急東橫線", "JR 南武線"] },
+          { name: "橫濱", code: "JS12", lat: 35.4658, lng: 139.6223, transfers: ["港未來線", "東急東橫線", "京急本線", "JR 根岸線"] },
+          { name: "戶塚", code: "JS10", lat: 35.4003, lng: 139.5342, transfers: ["JR 東海道線", "橫濱市營地下鐵藍線"] },
+          { name: "大船", code: "JS09", lat: 35.3533, lng: 139.5312, transfers: ["湘南單軌電車 (江之島)", "JR 東海道線"] },
+          { name: "北鎌倉", code: "JS08", lat: 35.3372, lng: 139.5452, transfers: ["圓覺寺", "明月院"] },
+          { name: "鎌倉", code: "JS07", lat: 35.3190, lng: 139.5504, transfers: ["江之島電鐵 (江之電)", "鶴岡八幡宮"] },
+          { name: "逗子", code: "JS06", lat: 35.2974, lng: 139.5786, transfers: ["京急逗子線"] }
+        ]
+      },
+      {
+        id: "chuo",
+        name: "JR 中央線快速",
+        romaji: "Chuo Line (Rapid)",
+        code: "JC",
+        system: "jr",
+        color: "#f15a22",
+        stations: [
+          { name: "東京", code: "JC01", lat: 35.6812, lng: 139.7671, transfers: ["JR 山手線", "丸之內線"] },
+          { name: "神田", code: "JC02", lat: 35.6917, lng: 139.7708, transfers: ["JR 山手線", "銀座線"] },
+          { name: "御茶之水", code: "JC03", lat: 35.7001, lng: 139.7645, transfers: ["JR 總武線", "丸之內線"] },
+          { name: "四谷", code: "JC04", lat: 35.6860, lng: 139.7306, transfers: ["丸之內線", "南北線"] },
+          { name: "新宿", code: "JC05", lat: 35.6909, lng: 139.7003, transfers: ["JR 山手線", "丸之內線", "都營新宿線"] },
+          { name: "中野", code: "JC06", lat: 35.7058, lng: 139.6658, transfers: ["東西線"] },
+          { name: "吉祥寺", code: "JC11", lat: 35.7031, lng: 139.5798, transfers: ["京王井之頭線", "三鷹吉卜力接駁"] }
+        ]
+      },
+
+      // ================= 2. 東京地下鐵 (全線路完整版) =================
+      {
+        id: "hibiya",
+        name: "日比谷線",
+        romaji: "Hibiya Line",
+        code: "H",
+        system: "metro",
+        color: "#9caeb7",
+        stations: [
+          { name: "中目黑", code: "H01", lat: 35.6443, lng: 139.6990, transfers: ["東急東橫線"] },
+          { name: "惠比壽", code: "H02", lat: 35.6467, lng: 139.7101, transfers: ["JR 山手線", "JR 湘南新宿線"] },
+          { name: "六本木", code: "H04", lat: 35.6628, lng: 139.7314, transfers: ["都營大江戶線", "六本木之丘"] },
+          { name: "虎之門之丘", code: "H06", lat: 35.6692, lng: 139.7497, transfers: ["銀座線 (虎之門)"] },
+          { name: "日比谷", code: "H08", lat: 35.6751, lng: 139.7597, transfers: ["千代田線", "都營三田線", "有樂町線 (有樂町)"] },
+          { name: "銀座", code: "H09", lat: 35.6719, lng: 139.7648, transfers: ["銀座線", "丸之內線"] },
+          { name: "築地", code: "H11", lat: 35.6677, lng: 139.7733, transfers: ["築地場外市場", "都營大江戶線 (築地市場)"] },
+          { name: "秋葉原", code: "H16", lat: 35.6983, lng: 139.7731, transfers: ["JR 山手線", "JR 京濱東北線", "筑波快線"] },
+          { name: "上野", code: "H18", lat: 35.7141, lng: 139.7774, transfers: ["JR 山手線", "銀座線", "京成 Skyliner"] },
+          { name: "北千住", code: "H22", lat: 35.7493, lng: 139.8052, transfers: ["千代田線", "JR 常磐線", "東武晴空塔線直通"] }
+        ]
+      },
+      {
+        id: "chiyoda",
+        name: "千代田線",
+        romaji: "Chiyoda Line",
+        code: "C",
+        system: "metro",
+        color: "#00bb85",
+        stations: [
+          { name: "代代木上原", code: "C01", lat: 35.6691, lng: 139.6797, transfers: ["小田急小田原線直通 (往箱根/江之島)"] },
+          { name: "明治神宮前 (原宿)", code: "C03", lat: 35.6690, lng: 139.7047, transfers: ["JR 山手線 (原宿)", "副都心線"] },
+          { name: "表參道", code: "C04", lat: 35.6652, lng: 139.7123, transfers: ["銀座線", "半藏門線"] },
+          { name: "赤坂", code: "C06", lat: 35.6722, lng: 139.7360, transfers: ["TBS 赤坂 Sacas"] },
+          { name: "國會議事堂前", code: "C07", lat: 35.6749, lng: 139.7454, transfers: ["丸之內線", "南北線 (溜池山王)"] },
+          { name: "日比谷", code: "C09", lat: 35.6751, lng: 139.7597, transfers: ["日比谷線", "都營三田線", "有樂町線 (有樂町)"] },
+          { name: "二重橋前 (丸之內)", code: "C10", lat: 35.6807, lng: 139.7617, transfers: ["東京站步行連通", "皇居外苑"] },
+          { name: "大手町", code: "C11", lat: 35.6848, lng: 139.7661, transfers: ["丸之內線", "東西線", "半藏門線", "都營三田線"] },
+          { name: "西日暮里", code: "C16", lat: 35.7321, lng: 139.7668, transfers: ["JR 山手線", "日暮里·舍人線"] },
+          { name: "北千住", code: "C18", lat: 35.7493, lng: 139.8052, transfers: ["日比谷線", "JR 常磐線直通", "東武晴空塔線"] }
+        ]
+      },
+      {
+        id: "tozai",
+        name: "東西線",
+        romaji: "Tozai Line",
+        code: "T",
+        system: "metro",
+        color: "#009bbf",
+        stations: [
+          { name: "中野", code: "T01", lat: 35.7058, lng: 139.6658, transfers: ["JR 中央線直通"] },
+          { name: "高田馬場", code: "T03", lat: 35.7128, lng: 139.7037, transfers: ["JR 山手線", "西武新宿線"] },
+          { name: "飯田橋", code: "T06", lat: 35.7020, lng: 139.7450, transfers: ["有樂町線", "南北線", "都營大江戶線", "JR 總武線"] },
+          { name: "九段下", code: "T07", lat: 35.6955, lng: 139.7519, transfers: ["半藏門線", "都營新宿線", "日本武道館"] },
+          { name: "大手町", code: "T09", lat: 35.6848, lng: 139.7661, transfers: ["丸之內線", "千代田線", "半藏門線", "都營三田線"] },
+          { name: "日本橋", code: "T10", lat: 35.6823, lng: 139.7744, transfers: ["銀座線", "都營淺草線"] },
+          { name: "浦安", code: "T18", lat: 35.6660, lng: 139.8932, transfers: ["東京迪士尼轉乘公車"] },
+          { name: "西船橋", code: "T23", lat: 35.7075, lng: 139.9592, transfers: ["JR 總武線", "JR 武藏野線", "東葉高速鐵道直通"] }
+        ]
+      },
+      {
+        id: "yurakucho",
+        name: "有樂町線",
+        romaji: "Yurakucho Line",
+        code: "Y",
+        system: "metro",
+        color: "#c1a470",
+        stations: [
+          { name: "和光市", code: "Y01", lat: 35.7885, lng: 139.6124, transfers: ["東武東上線 (川越直通)"] },
+          { name: "池袋", code: "Y09", lat: 35.7295, lng: 139.7109, transfers: ["JR 山手線", "丸之內線", "副都心線"] },
+          { name: "飯田橋", code: "Y13", lat: 35.7020, lng: 139.7450, transfers: ["東西線", "南北線", "都營大江戶線"] },
+          { name: "永田町", code: "Y16", lat: 35.6788, lng: 139.7428, transfers: ["半藏門線", "南北線", "赤坂見附 (銀座/丸之內)"] },
+          { name: "有樂町", code: "Y18", lat: 35.6750, lng: 139.7633, transfers: ["JR 山手線", "日比谷線/千代田線 (日比谷)", "銀座站步行連通"] },
+          { name: "銀座一丁目", code: "Y19", lat: 35.6738, lng: 139.7674, transfers: ["銀座名店街"] },
+          { name: "月島", code: "Y21", lat: 35.6637, lng: 139.7828, transfers: ["都營大江戶線", "文字燒街"] },
+          { name: "豐洲", code: "Y22", lat: 35.6548, lng: 139.7967, transfers: ["百合海鷗號 (台場)", "TeamLab", "豐洲市場接駁"] },
+          { name: "新木場", code: "Y24", lat: 35.6457, lng: 139.8272, transfers: ["JR 京葉線 (迪士尼)", "東京臨海高速鐵道臨海線"] }
+        ]
+      },
+      {
+        id: "fukutoshin",
+        name: "副都心線",
+        romaji: "Fukutoshin Line",
+        code: "F",
+        system: "metro",
+        color: "#9c5e31",
+        stations: [
+          { name: "和光市", code: "F01", lat: 35.7885, lng: 139.6124, transfers: ["東武東上線 (川越直通)"] },
+          { name: "池袋", code: "F09", lat: 35.7295, lng: 139.7109, transfers: ["JR 山手線", "丸之內線", "有樂町線"] },
+          { name: "新宿三丁目", code: "F13", lat: 35.6908, lng: 139.7049, transfers: ["丸之內線", "都營新宿線", "伊勢丹百貨"] },
+          { name: "明治神宮前 (原宿)", code: "F15", lat: 35.6690, lng: 139.7047, transfers: ["千代田線", "JR 原宿站"] },
+          { name: "澀谷", code: "F16", lat: 35.6580, lng: 139.7016, transfers: ["東急東橫線直通 (自由之丘/橫濱/元町·中華街)"] }
+        ]
+      },
+      {
+        id: "namboku",
+        name: "南北線",
+        romaji: "Namboku Line",
+        code: "N",
+        system: "metro",
+        color: "#00ac9b",
+        stations: [
+          { name: "目黑", code: "N01", lat: 35.6339, lng: 139.7158, transfers: ["JR 山手線", "東急目黑線直通", "都營三田線"] },
+          { name: "白金高輪", code: "N03", lat: 35.6429, lng: 139.7340, transfers: ["都營三田線"] },
+          { name: "麻布十番", code: "N04", lat: 35.6548, lng: 139.7368, transfers: ["都營大江戶線", "麻布十番商店街"] },
+          { name: "六本木一丁目", code: "N05", lat: 35.6657, lng: 139.7397, transfers: ["泉花園大廈"] },
+          { name: "溜池山王", code: "N06", lat: 35.6730, lng: 139.7420, transfers: ["銀座線", "千代田線/丸之內線 (國會議事堂前)"] },
+          { name: "四谷", code: "N08", lat: 35.6860, lng: 139.7306, transfers: ["JR 中央線", "丸之內線"] },
+          { name: "市谷", code: "N09", lat: 35.6913, lng: 139.7358, transfers: ["JR 總武線", "有樂町線", "都營新宿線"] },
+          { name: "飯田橋", code: "N10", lat: 35.7020, lng: 139.7450, transfers: ["東西線", "有樂町線", "都營大江戶線"] },
+          { name: "後樂園", code: "N11", lat: 35.7077, lng: 139.7516, transfers: ["丸之內線", "都營大江戶線/三田線 (春日)", "東京巨蛋"] }
+        ]
+      },
+      {
+        id: "ginza",
+        name: "銀座線",
+        romaji: "Ginza Line",
+        code: "G",
+        system: "metro",
+        color: "#ff9500",
+        stations: [
+          { name: "澀谷", code: "G01", lat: 35.6580, lng: 139.7016, transfers: ["JR 山手線", "半藏門線", "副都心線"] },
+          { name: "表參道", code: "G02", lat: 35.6652, lng: 139.7123, transfers: ["千代田線", "半藏門線"] },
+          { name: "赤坂見附", code: "G05", lat: 35.6766, lng: 139.7370, transfers: ["丸之內線"] },
+          { name: "新橋", code: "G08", lat: 35.6663, lng: 139.7583, transfers: ["JR 山手線", "都營淺草線"] },
+          { name: "銀座", code: "G09", lat: 35.6719, lng: 139.7648, transfers: ["丸之內線", "日比谷線"] },
+          { name: "日本橋", code: "G11", lat: 35.6823, lng: 139.7744, transfers: ["東西線", "都營淺草線"] },
+          { name: "上野", code: "G16", lat: 35.7141, lng: 139.7774, transfers: ["JR 山手線", "日比谷線"] },
+          { name: "淺草", code: "G19", lat: 35.7126, lng: 139.7976, transfers: ["都營淺草線", "東武晴空塔線"] }
+        ]
+      },
+      {
+        id: "hanzomon",
+        name: "半藏門線",
+        romaji: "Hanzomon Line",
+        code: "Z",
+        system: "metro",
+        color: "#8f76d6",
+        stations: [
+          { name: "澀谷", code: "Z01", lat: 35.6580, lng: 139.7016, transfers: ["JR 山手線", "銀座線", "東急田園都市線"] },
+          { name: "表參道", code: "Z02", lat: 35.6652, lng: 139.7123, transfers: ["銀座線", "千代田線"] },
+          { name: "大手町", code: "Z08", lat: 35.6848, lng: 139.7661, transfers: ["丸之內線", "東西線", "千代田線"] },
+          { name: "清澄白河", code: "Z11", lat: 35.6821, lng: 139.7997, transfers: ["都營大江戶線"] },
+          { name: "錦糸町", code: "Z13", lat: 35.6968, lng: 139.8144, transfers: ["JR 總武線快速/各停"] },
+          { name: "押上 (晴空塔)", code: "Z14", lat: 35.7106, lng: 139.8130, transfers: ["東武晴空塔線直通", "都營淺草線", "京成押上線"] }
+        ]
+      },
+      {
+        id: "marunouchi",
+        name: "丸之內線",
+        romaji: "Marunouchi Line",
+        code: "M",
+        system: "metro",
+        color: "#f62e36",
+        stations: [
+          { name: "新宿", code: "M08", lat: 35.6909, lng: 139.7003, transfers: ["JR 山手線", "都營大江戶線"] },
+          { name: "赤坂見附", code: "M13", lat: 35.6766, lng: 139.7370, transfers: ["銀座線"] },
+          { name: "銀座", code: "M16", lat: 35.6719, lng: 139.7648, transfers: ["銀座線", "日比谷線"] },
+          { name: "東京", code: "M17", lat: 35.6812, lng: 139.7671, transfers: ["JR 山手線", "JR 中央線"] },
+          { name: "大手町", code: "M18", lat: 35.6848, lng: 139.7661, transfers: ["東西線", "半藏門線"] },
+          { name: "池袋", code: "M25", lat: 35.7295, lng: 139.7109, transfers: ["JR 山手線", "東武東上線"] }
+        ]
+      },
+      {
+        id: "asakusa",
+        name: "都營淺草線",
+        romaji: "Toei Asakusa Line",
+        code: "A",
+        system: "metro",
+        color: "#e85298",
+        stations: [
+          { name: "西馬込", code: "A01", lat: 35.5872, lng: 139.7058, transfers: [] },
+          { name: "五反田", code: "A05", lat: 35.6264, lng: 139.7234, transfers: ["JR 山手線", "東急池上線"] },
+          { name: "泉岳寺", code: "A07", lat: 35.6387, lng: 139.7397, transfers: ["京急機場線直通 (往羽田/橫濱)"] },
+          { name: "大門 (濱松町)", code: "A09", lat: 35.6560, lng: 139.7548, transfers: ["JR 濱松町", "東京單軌電車 (羽田)", "都營大江戶線"] },
+          { name: "新橋", code: "A10", lat: 35.6663, lng: 139.7583, transfers: ["JR 山手線", "銀座線", "百合海鷗號"] },
+          { name: "東銀座", code: "A11", lat: 35.6698, lng: 139.7670, transfers: ["日比谷線", "歌舞伎座"] },
+          { name: "日本橋", code: "A13", lat: 35.6823, lng: 139.7744, transfers: ["銀座線", "東西線"] },
+          { name: "藏前", code: "A17", lat: 35.7047, lng: 139.7915, transfers: ["都營大江戶線"] },
+          { name: "淺草", code: "A18", lat: 35.7126, lng: 139.7976, transfers: ["銀座線", "東武晴空塔線"] },
+          { name: "押上 (晴空塔)", code: "A20", lat: 35.7106, lng: 139.8130, transfers: ["半藏門線", "東武晴空塔線", "京成電鐵直通"] }
+        ]
+      },
+      {
+        id: "oedo",
+        name: "都營大江戶線",
+        romaji: "Toei Oedo Line",
+        code: "E",
+        system: "metro",
+        color: "#b6007a",
+        stations: [
+          { name: "都廳前", code: "E28", lat: 35.6897, lng: 139.6923, transfers: ["大江戶線環狀分歧", "東京都廳展望台"] },
+          { name: "新宿西口", code: "E01", lat: 35.6933, lng: 139.6998, transfers: ["JR 山手線", "丸之內線"] },
+          { name: "上野御徒町", code: "E09", lat: 35.7075, lng: 139.7744, transfers: ["銀座線", "日比谷線"] },
+          { name: "兩國", code: "E12", lat: 35.6961, lng: 139.7932, transfers: ["JR 總武線", "兩國國技館"] },
+          { name: "清澄白河", code: "E14", lat: 35.6821, lng: 139.7997, transfers: ["半藏門線", "藍瓶咖啡日本一號店"] },
+          { name: "築地市場", code: "E18", lat: 35.6655, lng: 139.7675, transfers: ["日比谷線 (築地)"] },
+          { name: "汐留", code: "E19", lat: 35.6630, lng: 139.7600, transfers: ["百合海鷗號 (台場)"] },
+          { name: "大門", code: "E20", lat: 35.6560, lng: 139.7548, transfers: ["JR 濱松町", "東京單軌電車 (羽田)"] },
+          { name: "六本木", code: "E23", lat: 35.6628, lng: 139.7314, transfers: ["日比谷線", "東京鐵塔景觀"] }
+        ]
+      },
+
+      // ================= 3. 機場交通 =================
+      {
+        id: "skyliner",
+        name: "京成 Skyliner (成田機場特急)",
+        romaji: "Keisei Skyliner (Narita Airport)",
+        code: "KS",
+        system: "airport",
+        color: "#0284c7",
+        stations: [
+          { name: "成田機場 (第1航廈)", code: "KS42", lat: 35.7656, lng: 140.3863, transfers: ["JR N'EX 成田特快"] },
+          { name: "機場第2航廈 (第2/3航廈)", code: "KS41", lat: 35.7731, lng: 140.3879, transfers: ["JR N'EX 成田特快"] },
+          { name: "日暮里", code: "KS02", lat: 35.7277, lng: 139.7709, transfers: ["JR 山手線", "JR 京濱東北線 (轉乘最快36分到機場)"] },
+          { name: "京成上野", code: "KS01", lat: 35.7121, lng: 139.7736, transfers: ["銀座線", "日比谷線", "JR 上野站"] }
+        ]
+      },
+      {
+        id: "nex",
+        name: "JR 成田特快 N'EX",
+        romaji: "Narita Express (N'EX)",
+        code: "NX",
+        system: "airport",
+        color: "#dc2626",
+        stations: [
+          { name: "成田機場 (第1航廈)", code: "NX", lat: 35.7656, lng: 140.3863, transfers: ["京成 Skyliner"] },
+          { name: "機場第2航廈", code: "NX", lat: 35.7731, lng: 140.3879, transfers: ["京成 Skyliner"] },
+          { name: "東京", code: "NX", lat: 35.6812, lng: 139.7671, transfers: ["JR 山手線", "丸之內線", "東海道新幹線"] },
+          { name: "品川", code: "NX", lat: 35.6284, lng: 139.7387, transfers: ["JR 橫須賀線", "京急機場線"] },
+          { name: "澀谷", code: "NX", lat: 35.6580, lng: 139.7016, transfers: ["銀座線", "半藏門線", "副都心線"] },
+          { name: "新宿", code: "NX", lat: 35.6909, lng: 139.7003, transfers: ["JR 山手線", "丸之內線", "都營大江戶線"] }
+        ]
+      },
+      {
+        id: "tokyo_monorail",
+        name: "東京單軌電車 (羽田機場)",
+        romaji: "Tokyo Monorail (Haneda)",
+        code: "MO",
+        system: "airport",
+        color: "#059669",
+        stations: [
+          { name: "濱松町", code: "MO01", lat: 35.6553, lng: 139.7571, transfers: ["JR 山手線", "JR 京濱東北線", "都營大江戶線 (大門)"] },
+          { name: "羽田機場第3航廈 (國際線)", code: "MO08", lat: 35.5350, lng: 139.7695, transfers: ["京急機場線 (國際線出發/抵達)"] },
+          { name: "羽田機場第1航廈 (國內線)", code: "MO10", lat: 35.5489, lng: 139.7845, transfers: ["JAL 國內線"] },
+          { name: "羽田機場第2航廈 (國內線)", code: "MO11", lat: 35.5533, lng: 139.7877, transfers: ["ANA 國內線"] }
+        ]
+      },
+      {
+        id: "keikyu_airport",
+        name: "京急機場線 (羽田機場)",
+        romaji: "Keikyu Airport Line",
+        code: "KK",
+        system: "airport",
+        color: "#0891b2",
+        stations: [
+          { name: "羽田機場第1·第2航廈", code: "KK17", lat: 35.5489, lng: 139.7845, transfers: ["東京單軌電車"] },
+          { name: "羽田機場第3航廈 (國際線)", code: "KK16", lat: 35.5350, lng: 139.7695, transfers: ["東京單軌電車"] },
+          { name: "京急蒲田", code: "KK11", lat: 35.5606, lng: 139.7237, transfers: ["京急本線 (往橫濱)"] },
+          { name: "品川", code: "KK01", lat: 35.6284, lng: 139.7387, transfers: ["JR 山手線", "JR 東海道線", "東海道新幹線"] },
+          { name: "泉岳寺", code: "A07", lat: 35.6387, lng: 139.7397, transfers: ["直通都營淺草線 (免換車直達日本橋、淺草、押上)"] }
+        ]
+      },
+
+      // ================= 4. 東京近郊 (橫濱 / 鎌倉 / 川越 / 東武日光線門戶) =================
+      {
+        id: "tobu_skytree",
+        name: "東武晴空塔線 (日光·鬼怒川門戶)",
+        romaji: "Tobu Skytree Line",
+        code: "TS",
+        system: "suburbs",
+        color: "#0284c7", // 東武晴空藍
+        stations: [
+          { name: "淺草", code: "TS01", lat: 35.7126, lng: 139.7976, transfers: ["銀座線", "都營淺草線", "東武特急日光號起點"] },
+          { name: "東京晴空塔", code: "TS02", lat: 35.7100, lng: 139.8107, transfers: ["晴空塔展望台", "Solamachi 商場"] },
+          { name: "曳舟", code: "TS03", lat: 35.7183, lng: 139.8172, transfers: ["東武龜戶線", "半藏門線直通押上線"] },
+          { name: "北千住", code: "TS09", lat: 35.7493, lng: 139.8052, transfers: ["日比谷線直通", "千代田線", "JR 常磐線", "筑波快線"] },
+          { name: "新越谷", code: "TS20", lat: 35.8753, lng: 139.7892, transfers: ["JR 武藏野線 (南越谷)"] },
+          { name: "春日部 (蠟筆小新故鄉)", code: "TS27", lat: 35.9797, lng: 139.7525, transfers: ["東武野田線 (Urban Park Line)", "特急往日光/鬼怒川溫泉"] }
+        ]
+      },
+      {
+        id: "seibu_shinjuku",
+        name: "西武新宿線 (直通本川越老街)",
+        romaji: "Seibu Shinjuku Line",
+        code: "SS",
+        system: "suburbs",
+        color: "#00a3e0", // 西武天藍
+        stations: [
+          { name: "西武新宿", code: "SS01", lat: 35.6948, lng: 139.7005, transfers: ["JR 新宿站", "都營大江戶線 (新宿西口)"] },
+          { name: "高田馬場", code: "SS02", lat: 35.7128, lng: 139.7037, transfers: ["JR 山手線", "東西線"] },
+          { name: "鷺之宮", code: "SS09", lat: 35.7225, lng: 139.6394, transfers: [] },
+          { name: "田無", code: "SS17", lat: 35.7275, lng: 139.5397, transfers: ["田無神社"] },
+          { name: "所澤", code: "SS22", lat: 35.7865, lng: 139.4731, transfers: ["西武池袋線 (往秩父/飯能嚕嚕米公園)"] },
+          { name: "狹山市", code: "SS26", lat: 35.8569, lng: 139.4131, transfers: [] },
+          { name: "本川越 (小江戶老街中心)", code: "SS29", lat: 35.9147, lng: 139.4828, transfers: ["藏造老屋街", "時之鐘", "東武川越市站"] }
+        ]
+      },
+      {
+        id: "jr_kawagoe",
+        name: "JR 川越線 (大宮-川越-高麗川)",
+        romaji: "JR Kawagoe Line",
+        code: "KA",
+        system: "suburbs",
+        color: "#99cc00", // 川越線草綠
+        stations: [
+          { name: "大宮", code: "KA", lat: 35.9063, lng: 139.6240, transfers: ["JR 埼京線直通 (新宿/澀谷)", "JR 京濱東北線", "新幹線"] },
+          { name: "日進", code: "KA", lat: 35.9317, lng: 139.6067, transfers: [] },
+          { name: "南古谷", code: "KA", lat: 35.9033, lng: 139.5258, transfers: [] },
+          { name: "川越 (小江戶)", code: "KA", lat: 35.9069, lng: 139.4853, transfers: ["東武東上線", "西武新宿線 (本川越)", "小江戶老街巡迴巴士"] },
+          { name: "的場", code: "KA", lat: 35.9161, lng: 139.4358, transfers: [] },
+          { name: "笠幡", code: "KA", lat: 35.9078, lng: 139.4075, transfers: [] },
+          { name: "高麗川", code: "KA", lat: 35.8961, lng: 139.3389, transfers: ["JR 八高線 (往八王子/高崎)"] }
+        ]
+      },
+      {
+        id: "yokosuka",
+        name: "JR 橫須賀·總武線 (橫濱/鎌倉)",
+        romaji: "Yokosuka Line",
+        code: "JO",
+        system: "suburbs",
+        color: "#1d4ed8",
+        stations: [
+          { name: "東京", code: "JO19", lat: 35.6812, lng: 139.7671, transfers: ["JR 山手線", "丸之內線", "JR 中央線"] },
+          { name: "品川", code: "JO17", lat: 35.6284, lng: 139.7387, transfers: ["JR 山手線", "京急本線"] },
+          { name: "武藏小杉", code: "JO15", lat: 35.5755, lng: 139.6598, transfers: ["東急東橫線", "JR 南武線"] },
+          { name: "橫濱", code: "JO13", lat: 35.4658, lng: 139.6223, transfers: ["港未來線", "東急東橫線", "京急本線", "JR 根岸線"] },
+          { name: "大船", code: "JO09", lat: 35.3533, lng: 139.5312, transfers: ["湘南單軌電車", "JR 東海道線"] },
+          { name: "北鎌倉", code: "JO08", lat: 35.3372, lng: 139.5452, transfers: ["圓覺寺", "明月院 (紫陽花寺)"] },
+          { name: "鎌倉", code: "JO07", lat: 35.3190, lng: 139.5504, transfers: ["江之島電鐵 (江之電)", "鶴岡八幡宮", "小町通"] },
+          { name: "逗子", code: "JO06", lat: 35.2974, lng: 139.5786, transfers: ["京急逗子線"] }
+        ]
+      },
+      {
+        id: "enoden",
+        name: "江之島電鐵 (江之電)",
+        romaji: "Enoshima Electric Railway",
+        code: "EN",
+        system: "suburbs",
+        color: "#15803d",
+        stations: [
+          { name: "鎌倉", code: "EN01", lat: 35.3190, lng: 139.5504, transfers: ["JR 橫須賀線", "JR 湘南新宿線"] },
+          { name: "長谷 (鎌倉大佛)", code: "EN03", lat: 35.3113, lng: 139.5358, transfers: ["高德院大佛", "長谷寺觀音"] },
+          { name: "極樂寺", code: "EN04", lat: 35.3090, lng: 139.5284, transfers: ["極樂寺切通", "日劇取景名所"] },
+          { name: "稻村崎", code: "EN05", lat: 35.3039, lng: 139.5218, transfers: ["富士山與海灘絕美夕陽"] },
+          { name: "七里濱", code: "EN07", lat: 35.3060, lng: 139.5103, transfers: ["七里濱海岸 Bills 景觀早午餐"] },
+          { name: "鎌倉高校前", code: "EN08", lat: 35.3068, lng: 139.4998, transfers: ["灌籃高手經典平交道晴子揮手處"] },
+          { name: "江之島", code: "EN10", lat: 35.3111, lng: 139.4874, transfers: ["江島神社", "湘南單軌電車", "小田急片瀨江之島"] },
+          { name: "藤澤", code: "EN15", lat: 35.3389, lng: 139.4878, transfers: ["JR 東海道線", "小田急江之島線"] }
+        ]
+      },
+      {
+        id: "tobu_kawagoe",
+        name: "東武東上線 (川越特急)",
+        romaji: "Tobu Tojo Line (Kawagoe)",
+        code: "TJ",
+        system: "suburbs",
+        color: "#312e81",
+        stations: [
+          { name: "池袋", code: "TJ01", lat: 35.7295, lng: 139.7109, transfers: ["JR 山手線", "JR 湘南新宿線", "丸之內線", "有樂町線", "副都心線"] },
+          { name: "朝霞台", code: "TJ13", lat: 35.8153, lng: 139.5872, transfers: ["JR 武藏野線 (北朝霞)"] },
+          { name: "志木", code: "TJ14", lat: 35.8220, lng: 139.5756, transfers: [] },
+          { name: "富士見野", code: "TJ18", lat: 35.8608, lng: 139.5211, transfers: [] },
+          { name: "川越 (小江戶)", code: "TJ21", lat: 35.9069, lng: 139.4853, transfers: ["JR 川越線", "小江戶藏造老街", "時之鐘", "冰川神社"] },
+          { name: "川越市", code: "TJ22", lat: 35.9142, lng: 139.4795, transfers: ["西武新宿線 (本川越)"] }
+        ]
+      }
+    ];
+
+    let map;
+    let polylines = {};
+    let markerGroups = {};
+    let selectedLineId = null;
+    let currentSystem = 'all';
+    let isMobileOpen = false;
+
+    // 初始化地圖
+    function initMap() {
+      map = L.map('map', { zoomControl: false }).setView([35.6500, 139.7000], 10);
+      L.control.zoom({ position: 'topright' }).addTo(map);
+
+      // 免金鑰繁體中文 Google Maps 瓦片
+      L.tileLayer('https://mt1.google.com/vt/lyrs=m&hl=zh-TW&gl=TW&x={x}&y={y}&z={z}', {
+        maxZoom: 18,
+        attribution: '&copy; Google Maps'
+      }).addTo(map);
+
+      drawAllRoutes();
+    }
+
+    // 繪製軌道與標記
+    function drawAllRoutes() {
+      transitData.forEach(line => {
+        const latlngs = line.stations.map(st => [st.lat, st.lng]);
+
+        const polyline = L.polyline(latlngs, {
+          color: line.color,
+          weight: 5,
+          opacity: 0.85,
+          smoothFactor: 1
+        }).addTo(map);
+
+        polylines[line.id] = polyline;
+
+        const lineMarkers = [];
+        line.stations.forEach(st => {
+          const customIcon = L.divIcon({
+            className: 'custom-div-icon',
+            html: `<div class="station-marker" style="width: 11px; height: 11px; border-color: ${line.color};"></div>`,
+            iconSize: [11, 11],
+            iconAnchor: [5.5, 5.5]
+          });
+
+          const marker = L.marker([st.lat, st.lng], { icon: customIcon }).addTo(map);
+
+          const popupContent = `
+            <div class="font-sans text-slate-800 p-1">
+              <div class="flex items-center gap-1.5 mb-1">
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold text-white shadow-sm" style="background-color: ${line.color}">${st.code || line.code}</span>
+                <b class="text-sm font-bold text-slate-900">${st.name} 站</b>
+              </div>
+              <div class="text-xs text-slate-600">路線：<b style="color:${line.color}">${line.name}</b></div>
+              ${st.transfers && st.transfers.length > 0 ? `
+                <div class="mt-2 pt-2 border-t border-slate-200">
+                  <div class="text-[10px] font-bold text-slate-400 mb-1">轉乘 / 周邊重點</div>
+                  <div class="flex flex-wrap gap-1">
+                    ${st.transfers.map(t => `<span class="bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded text-[10px] border border-slate-200">${t}</span>`).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          `;
+
+          marker.bindPopup(popupContent);
+          lineMarkers.push(marker);
+        });
+
+        markerGroups[line.id] = lineMarkers;
+      });
+    }
+
+    // 渲染左側路線清單
+    function renderLinesList() {
+      const container = document.getElementById('linesListContainer');
+      const filtered = currentSystem === 'all' 
+        ? transitData 
+        : transitData.filter(l => l.system === currentSystem);
+
+      container.innerHTML = filtered.map(line => {
+        const isSelected = selectedLineId === line.id;
+        
+        let tagHtml = '';
+        if (line.system === 'airport') {
+          tagHtml = '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-cyan-900/60 text-cyan-300 border border-cyan-500/40 text-center whitespace-nowrap">機場</span>';
+        } else if (line.system === 'suburbs') {
+          tagHtml = '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300 border border-amber-500/40 text-center whitespace-nowrap">近郊</span>';
+        }
+
+        return `
+          <div onclick="selectLine('${line.id}')" class="cursor-pointer p-2.5 rounded-xl border transition flex items-center justify-between group active:scale-[0.98] ${
+            isSelected 
+              ? 'bg-slate-700/90 border-slate-500 shadow-md ring-1 ring-amber-400' 
+              : 'bg-slate-800/60 border-slate-700/80 hover:bg-slate-700/50 hover:border-slate-600'
+          }">
+            <div class="flex items-center gap-2.5 min-w-0 pr-2">
+              <span class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs text-white shrink-0 shadow-sm" style="background-color: ${line.color}">
+                ${line.code}
+              </span>
+              <div class="min-w-0">
+                <h3 class="text-xs font-bold text-slate-100 group-hover:text-amber-300 transition leading-snug break-words">${line.name}</h3>
+                <p class="text-[10px] text-slate-400 truncate">${line.romaji}</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <div class="flex flex-col items-end justify-center gap-1">
+                ${tagHtml ? tagHtml : ''}
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-900/80 text-slate-400 border border-slate-700 font-mono whitespace-nowrap">${line.stations.length} 站</span>
+              </div>
+              <i class="fa-solid fa-chevron-right text-xs text-slate-500 group-hover:translate-x-0.5 transition"></i>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 分類篩選 Tab
+    function filterSystem(sys) {
+      currentSystem = sys;
+      selectedLineId = null;
+      document.getElementById('lineDetailDrawer').classList.add('hidden');
+
+      document.querySelectorAll('.system-tab').forEach(b => {
+        const isActive = b.dataset.sys === sys;
+        b.classList.toggle('bg-indigo-600', isActive);
+        b.classList.toggle('text-white', isActive);
+        b.classList.toggle('text-slate-400', !isActive && !['airport', 'suburbs'].includes(b.dataset.sys));
+      });
+
+      renderLinesList();
+
+      const visibleBounds = new L.LatLngBounds();
+      let hasVisible = false;
+
+      transitData.forEach(line => {
+        const isVisible = (sys === 'all' || line.system === sys);
+        const poly = polylines[line.id];
+        const markers = markerGroups[line.id];
+
+        if (isVisible) {
+          if (!map.hasLayer(poly)) map.addLayer(poly);
+          poly.setStyle({ weight: 5, opacity: 0.85 });
+          visibleBounds.extend(poly.getBounds());
+          hasVisible = true;
+
+          if (markers) {
+            markers.forEach(m => {
+              if (!map.hasLayer(m)) map.addLayer(m);
+              const el = m.getElement();
+              if (el) el.style.opacity = "1.0";
+            });
+          }
+        } else {
+          if (map.hasLayer(poly)) map.removeLayer(poly);
+          if (markers) {
+            markers.forEach(m => {
+              if (map.hasLayer(m)) map.removeLayer(m);
+            });
+          }
+        }
+      });
+
+      if (hasVisible) {
+        map.fitBounds(visibleBounds, { padding: [50, 50], maxZoom: (sys === 'all' ? 10 : 12) });
+      }
+    }
+
+    // 單線高亮聚焦
+    function selectLine(lineId) {
+      selectedLineId = lineId;
+      renderLinesList();
+
+      const selectedLine = transitData.find(l => l.id === lineId);
+      if (!selectedLine) return;
+
+      transitData.forEach(line => {
+        const isThis = line.id === lineId;
+        const poly = polylines[line.id];
+        const markers = markerGroups[line.id];
+
+        if (map.hasLayer(poly)) {
+          poly.setStyle({
+            weight: isThis ? 7 : 2,
+            opacity: isThis ? 1.0 : 0.12
+          });
+          if (isThis) poly.bringToFront();
+        }
+
+        if (markers) {
+          markers.forEach(m => {
+            if (map.hasLayer(m)) {
+              const el = m.getElement();
+              if (el) el.style.opacity = isThis ? "1.0" : "0.15";
+            }
+          });
+        }
+      });
+
+      const bounds = polylines[lineId].getBounds();
+      map.fitBounds(bounds, { padding: [45, 45], maxZoom: 13 });
+
+      showDetailDrawer(selectedLine);
+    }
+
+    // 展開沿線車站列表
+    function showDetailDrawer(line) {
+      const drawer = document.getElementById('lineDetailDrawer');
+      const title = document.getElementById('detailLineTitle');
+      const count = document.getElementById('detailStationCount');
+      const list = document.getElementById('detailStationsList');
+
+      drawer.classList.remove('hidden');
+      title.innerHTML = `<span class="inline-block w-2.5 h-2.5 rounded-full mr-1.5" style="background-color: ${line.color}"></span>${line.name} 車站`;
+      count.textContent = `共 ${line.stations.length} 站`;
+
+      list.innerHTML = line.stations.map((st, i) => `
+        <div onclick="focusStation(${st.lat}, ${st.lng}, '${line.id}', '${st.name}')" class="flex items-center justify-between p-1.5 rounded hover:bg-slate-800 active:bg-slate-700 cursor-pointer text-xs transition">
+          <div class="flex items-center gap-2">
+            <span class="text-[10px] font-mono text-slate-500 w-4 text-center">${i + 1}</span>
+            <span class="font-semibold text-slate-200">${st.name}</span>
+          </div>
+          <span class="text-[10px] text-slate-400 font-mono">${st.code || ''}</span>
+        </div>
+      `).join('');
+    }
+
+    // 定位單一車站
+    function focusStation(lat, lng, lineId, stationName) {
+      map.setView([lat, lng], 15, { animate: true });
+      const targetMarker = markerGroups[lineId].find((_, idx) => transitData.find(l => l.id === lineId).stations[idx].name === stationName);
+      if (targetMarker) {
+        targetMarker.openPopup();
+      }
+      if (window.innerWidth < 768 && isMobileOpen) {
+        toggleMobilePanel();
+      }
+    }
+
+    // 重設全覽
+    function resetView() {
+      filterSystem('all');
+      map.setView([35.6500, 139.7000], 10);
+    }
+
+    // 手機版開關抽屜
+    function toggleMobilePanel() {
+      const panel = document.getElementById('sidebarPanel');
+      const toggleText = document.getElementById('mobileToggleText');
+      isMobileOpen = !isMobileOpen;
+
+      if (isMobileOpen) {
+        panel.classList.remove('translate-y-full');
+        toggleText.textContent = '地圖';
+      } else {
+        panel.classList.add('translate-y-full');
+        toggleText.textContent = '路線';
+      }
+    }
+
+    // 桌機版左右拖曳
+    function initSidebarResizer() {
+      const resizer = document.getElementById('dragResizer');
+      const sidebar = document.getElementById('sidebarPanel');
+      let isResizing = false;
+
+      resizer.addEventListener('mousedown', (e) => {
+        isResizing = true;
+        resizer.classList.add('resizing');
+        document.body.style.cursor = 'col-resize';
+        document.body.style.userSelect = 'none';
+      });
+
+      document.addEventListener('mousemove', (e) => {
+        if (!isResizing) return;
+        const newWidth = e.clientX;
+        if (newWidth >= 280 && newWidth <= 600) {
+          sidebar.style.width = `${newWidth}px`;
+          map.invalidateSize();
+        }
+      });
+
+      document.addEventListener('mouseup', () => {
+        if (isResizing) {
+          isResizing = false;
+          resizer.classList.remove('resizing');
+          document.body.style.cursor = '';
+          document.body.style.userSelect = '';
+          map.invalidateSize();
+        }
+      });
+    }
+
+    // 手機版上下拖曳拉伸高度
+    function initMobileTouchResizer() {
+      const handle = document.getElementById('mobileDragHandle');
+      const sidebar = document.getElementById('sidebarPanel');
+      let startY, startHeight;
+
+      handle.addEventListener('touchstart', (e) => {
+        startY = e.touches[0].clientY;
+        startHeight = sidebar.offsetHeight;
+      }, { passive: true });
+
+      handle.addEventListener('touchmove', (e) => {
+        const currentY = e.touches[0].clientY;
+        const diffY = startY - currentY;
+        const newHeight = startHeight + diffY;
+
+        if (newHeight >= 200 && newHeight <= window.innerHeight * 0.85) {
+          sidebar.style.maxHeight = `${newHeight}px`;
+          sidebar.style.height = `${newHeight}px`;
+        }
+      }, { passive: true });
+    }
+
+    window.onload = () => {
+      initMap();
+      renderLinesList();
+      initSidebarResizer();
+      initMobileTouchResizer();
+    };
+  </script>
+</body>
+</html>

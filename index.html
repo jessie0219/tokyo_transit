@@ -92,7 +92,7 @@
   <!-- 主要畫面：雙欄佈局 -->
   <div class="flex-1 relative flex overflow-hidden">
     
-    <!-- 路線與站點面板 -->
+    <!-- 路線面板 (已移除底部抽屜) -->
     <aside id="sidebarPanel" class="
       absolute md:relative z-20 inset-x-0 bottom-0 w-full md:w-[350px] max-h-[75vh] md:max-h-full md:inset-auto md:h-full 
       bg-slate-800/95 md:bg-slate-800 backdrop-blur border-t md:border-t-0 border-slate-700 
@@ -117,15 +117,6 @@
       <div class="flex-1 overflow-y-auto p-2.5 space-y-2 custom-scrollbar" id="linesListContainer">
         <!-- 動態產生 -->
       </div>
-
-      <!-- 沿線車站詳情抽屜 (單線模式) -->
-      <div id="lineDetailDrawer" class="h-44 md:h-2/5 border-t border-slate-700 bg-slate-900/95 p-3 overflow-y-auto custom-scrollbar hidden shrink-0">
-        <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-bold text-slate-200" id="detailLineTitle">沿線車站</span>
-          <span class="text-[10px] text-slate-400 font-mono" id="detailStationCount"></span>
-        </div>
-        <div class="space-y-1" id="detailStationsList"></div>
-      </div>
     </aside>
 
     <!-- 桌機版拖曳邊界條 -->
@@ -137,7 +128,7 @@
 
       <!-- 浮動提示小標籤 -->
       <div class="absolute bottom-4 right-4 bg-slate-900/85 backdrop-blur border border-slate-700 px-3 py-2 rounded-xl shadow-xl pointer-events-none text-[11px] text-slate-300 z-[1000] hidden sm:block">
-        <span class="font-bold text-amber-400"><i class="fa-solid fa-circle-info mr-1"></i>小提示：</span>點擊路線卡片右側「<b>詳情</b>」可開啟完整站點路線圖
+        <span class="font-bold text-amber-400"><i class="fa-solid fa-circle-info mr-1"></i>小提示：</span>點擊路線卡片右側「<b>詳情</b>」可開啟完整路線圖
       </div>
     </main>
   </div>
@@ -177,7 +168,7 @@
   </div>
 
   <script>
-    // 鐵道路網完整資料庫 (isLoop: true 表示環狀線)
+    // 鐵道路網完整資料庫
     const transitData = [
       // ================= 1. JR 東日本 =================
       {
@@ -187,7 +178,7 @@
         code: "JY",
         system: "jr",
         color: "#80c241",
-        isLoop: true, // 環狀線
+        isLoop: true,
         stations: [
           { name: "東京", code: "JY01", lat: 35.6812, lng: 139.7671, transfers: ["丸之內線", "JR 中央線", "N'EX 成田特快"] },
           { name: "神田", code: "JY02", lat: 35.6917, lng: 139.7708, transfers: ["銀座線", "JR 中央線"] },
@@ -723,7 +714,7 @@
       });
     }
 
-    // 渲染左側路線清單 (加入詳情按鈕)
+    // 渲染左側路線清單
     function renderLinesList() {
       const container = document.getElementById('linesListContainer');
       const filtered = currentSystem === 'all' 
@@ -746,7 +737,6 @@
               ? 'bg-slate-700/90 border-slate-500 shadow-md ring-1 ring-amber-400' 
               : 'bg-slate-800/60 border-slate-700/80 hover:bg-slate-700/50 hover:border-slate-600'
           }">
-            <!-- 左側：圖標與名稱 -->
             <div class="flex items-center gap-2.5 min-w-0 pr-2">
               <span class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs text-white shrink-0 shadow-sm" style="background-color: ${line.color}">
                 ${line.code}
@@ -757,15 +747,13 @@
               </div>
             </div>
 
-            <!-- 右側：上/下結構 + 詳情按鈕 -->
             <div class="flex items-center gap-2 shrink-0">
               <div class="flex flex-col items-end justify-center gap-1">
                 ${tagHtml ? tagHtml : ''}
                 <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-900/80 text-slate-400 border border-slate-700 font-mono whitespace-nowrap">${line.stations.length} 站</span>
               </div>
-              <!-- 路線詳情圖按鈕 -->
               <button onclick="event.stopPropagation(); openRouteVisualModal('${line.id}')" class="bg-indigo-600/80 hover:bg-indigo-600 active:scale-90 text-white text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-indigo-400/40 transition flex items-center gap-1 shadow-sm" title="查看完整路線圖">
-                <i class="fa-solid fa-chart-network fa-circle-nodes text-[10px]"></i>
+                <i class="fa-solid fa-circle-nodes text-[10px]"></i>
                 <span class="hidden sm:inline">詳情</span>
               </button>
             </div>
@@ -774,7 +762,7 @@
       }).join('');
     }
 
-    // ================= 路線詳情視覺圖 (環狀 SVG / 線性軸) 核心邏輯 =================
+    // 路線詳情彈窗
     function openRouteVisualModal(lineId) {
       const line = transitData.find(l => l.id === lineId);
       if (!line) return;
@@ -793,10 +781,8 @@
       count.textContent = `共 ${line.stations.length} 站`;
 
       if (line.isLoop) {
-        // 渲染類似山手線的「環狀 SVG」視覺圖
         body.innerHTML = renderLoopSvg(line);
       } else {
-        // 渲染一般線路的「橫向/垂直捷運路線帶 (Metro Ribbon)」
         body.innerHTML = renderLinearRibbon(line);
       }
 
@@ -810,35 +796,29 @@
       modal.classList.remove('flex');
     }
 
-    // 繪製環狀 SVG 路線圖 (山手線)
+    // 繪製環狀 SVG 路線圖
     function renderLoopSvg(line) {
       const size = 520;
       const center = size / 2;
       const radius = 175;
       const total = line.stations.length;
 
-      // 產生站點節點與文字標籤
       const nodesSvg = line.stations.map((st, i) => {
-        // 從正上方 12 點鐘方向 (-PI/2) 順時針依序排列
         const angle = (2 * Math.PI * i) / total - Math.PI / 2;
         const x = center + radius * Math.cos(angle);
         const y = center + radius * Math.sin(angle);
 
-        // 文字向外偏移排版
         const textRadius = radius + 28;
         const tx = center + textRadius * Math.cos(angle);
         const ty = center + textRadius * Math.sin(angle) + 4;
 
-        // 文字左右對齊方向
         let anchor = "middle";
         if (Math.cos(angle) > 0.3) anchor = "start";
         else if (Math.cos(angle) < -0.3) anchor = "end";
 
         return `
           <g onclick="focusFromModal(${st.lat}, ${st.lng}, '${line.id}', '${st.name}')" class="loop-station-node group">
-            <!-- 車站圓點 -->
             <circle cx="${x}" cy="${y}" r="6.5" fill="#ffffff" stroke="${line.color}" stroke-width="3.5" class="shadow" />
-            <!-- 車站中文名稱 -->
             <text x="${tx}" y="${ty}" text-anchor="${anchor}" class="loop-station-text">${st.name}</text>
             <title>${st.name} (${st.code || ''})&#10;可轉乘: ${st.transfers.join(', ') || '無'}</title>
           </g>
@@ -848,37 +828,27 @@
       return `
         <div class="flex flex-col items-center justify-center w-full">
           <svg viewBox="0 0 ${size} ${size}" class="w-full max-w-[480px] h-auto select-none">
-            <!-- 底部環狀軌道底色 -->
             <circle cx="${center}" cy="${center}" r="${radius}" fill="none" stroke="${line.color}" stroke-width="12" opacity="0.9" />
-            
-            <!-- 中心大標題 -->
             <text x="${center}" y="${center - 12}" text-anchor="middle" font-size="28" font-weight="900" fill="#1e293b">${line.name.replace('JR ', '')}</text>
             <text x="${center}" y="${center + 14}" text-anchor="middle" font-size="14" font-weight="600" fill="#64748b" font-family="monospace">${line.romaji}</text>
             <text x="${center}" y="${center + 34}" text-anchor="middle" font-size="11" font-weight="bold" fill="${line.color}">環狀運行 · 雙向循環</text>
-
-            <!-- 車站節點與文字 -->
             ${nodesSvg}
           </svg>
         </div>
       `;
     }
 
-    // 繪製一般線路的視覺軸 (Metro Ribbon)
+    // 繪製一般線路條帶
     function renderLinearRibbon(line) {
       return `
         <div class="w-full max-w-3xl py-4">
           <div class="relative flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 md:gap-2">
-            <!-- 連接軌道條 (桌機橫條 / 手機直條) -->
             <div class="absolute left-5 top-4 bottom-4 w-2 md:w-auto md:h-2.5 md:left-4 md:right-4 md:top-1/2 -translate-y-0 md:-translate-y-1/2 rounded-full opacity-85 z-0" style="background-color: ${line.color}"></div>
-
-            <!-- 車站序列節點 -->
             ${line.stations.map((st, i) => `
               <div onclick="focusFromModal(${st.lat}, ${st.lng}, '${line.id}', '${st.name}')" class="relative z-10 flex md:flex-col items-center gap-3 md:gap-2 p-2 rounded-2xl bg-white/95 md:bg-white border border-slate-200 shadow-sm hover:shadow-md hover:border-indigo-400 cursor-pointer transition flex-1 min-w-0 group">
-                <!-- 車站站號徽章 -->
                 <div class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-[11px] text-white shrink-0 border-2 border-white shadow-sm group-hover:scale-110 transition" style="background-color: ${line.color}">
                   ${st.code || i + 1}
                 </div>
-                <!-- 車站資訊 -->
                 <div class="min-w-0 flex-1 md:text-center">
                   <h4 class="font-bold text-xs text-slate-800 group-hover:text-indigo-600 transition truncate">${st.name}</h4>
                   ${st.transfers && st.transfers.length > 0 ? `
@@ -903,7 +873,6 @@
     function filterSystem(sys) {
       currentSystem = sys;
       selectedLineId = null;
-      document.getElementById('lineDetailDrawer').classList.add('hidden');
 
       document.querySelectorAll('.system-tab').forEach(b => {
         const isActive = b.dataset.sys === sys;
@@ -983,30 +952,6 @@
 
       const bounds = polylines[lineId].getBounds();
       map.fitBounds(bounds, { padding: [45, 45], maxZoom: 13 });
-
-      showDetailDrawer(selectedLine);
-    }
-
-    // 展開沿線車站列表
-    function showDetailDrawer(line) {
-      const drawer = document.getElementById('lineDetailDrawer');
-      const title = document.getElementById('detailLineTitle');
-      const count = document.getElementById('detailStationCount');
-      const list = document.getElementById('detailStationsList');
-
-      drawer.classList.remove('hidden');
-      title.innerHTML = `<span class="inline-block w-2.5 h-2.5 rounded-full mr-1.5" style="background-color: ${line.color}"></span>${line.name} 車站`;
-      count.textContent = `共 ${line.stations.length} 站`;
-
-      list.innerHTML = line.stations.map((st, i) => `
-        <div onclick="focusStation(${st.lat}, ${st.lng}, '${line.id}', '${st.name}')" class="flex items-center justify-between p-1.5 rounded hover:bg-slate-800 active:bg-slate-700 cursor-pointer text-xs transition">
-          <div class="flex items-center gap-2">
-            <span class="text-[10px] font-mono text-slate-500 w-4 text-center">${i + 1}</span>
-            <span class="font-semibold text-slate-200">${st.name}</span>
-          </div>
-          <span class="text-[10px] text-slate-400 font-mono">${st.code || ''}</span>
-        </div>
-      `).join('');
     }
 
     // 定位單一車站
